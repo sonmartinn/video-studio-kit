@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Stitch a Video Studio project: clips (one per scene) → fitted to each scene's length and the format → narration per
-// scene (Kokoro, local) placed at the scene's start → optional generated music under it → final.mp4 at -14 LUFS.
+// scene (CIT Voice Studio, local) placed at the scene's start → optional generated music under it → final.mp4 at -14 LUFS.
 //   node tools/stitch.mjs <slug> [--music lofi|ambient|upbeat|epic|none] [--no-voice]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,22 +41,29 @@ const list = path.join(work, 'list.txt'); fs.writeFileSync(list, parts.map((p) =
 const video = path.join(work, 'video.mp4'); ff(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', video]);
 const total = dur(video);
 
-// 2. narration: one Kokoro line per scene, placed at the scene's start
-const voiceName = P.voice?.voice || 'am_michael';
-// voice-over is opt-in: only when the user picked a voice in the studio (voice.on === true)
-const useVoice = !process.argv.includes('--no-voice') && P.voice?.on === true && voiceName !== 'none';
-const tts = path.join(BUILD, 'studio', 'tts');
-const py = path.join(tts, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+// 2. narration: one CIT Voice Studio line per scene (the kit's only voice, see tools/cit-voice.mjs), placed at the scene's start
+const { citCheck, citSpeak, DEFAULT_VOICE } = await import(pathToFileURL(path.join(ROOT, 'tools', 'cit-voice.mjs')).href);
+// voice.on === false (the studio's "No voice-over") or --no-voice turns it off; a voice that isn't a CIT one (old Kokoro projects) → default
+const voiceName = P.voice?.engine === 'cit' && P.voice?.voice && P.voice.voice !== 'none' ? P.voice.voice : DEFAULT_VOICE;
+const useVoice = !process.argv.includes('--no-voice') && P.voice?.on !== false && !P.scenes.every((s) => !(s.narration || '').trim());
+if (useVoice) await citCheck(voiceName); // stops here with a clear message if the app is closed or the voice is missing
 const lines = [];
 if (useVoice) for (const s of P.scenes) {
   const text = (s.narration || '').trim(); if (!text) continue;
-  const f = path.join(work, `vo-${String(s.n).padStart(2, '0')}.mp3`);
-  const r = spawnSync(py, [path.join(tts, 'speak.py'), f, voiceName, '1.0'], { input: text, encoding: 'utf8' });
-  if (r.status !== 0 || !fs.existsSync(f)) { console.warn(`scene ${s.n}: voice failed ${r.stderr?.slice(-300)}`); continue; }
-  const d = dur(f), room = s.end - s.start;
+  const room = s.end - s.start;
+  const f = path.join(work, `vo-${String(s.n).padStart(2, '0')}.wav`);
+  try {
+    await citSpeak(text, f, { voice: voiceName });
+    const d0 = dur(f);
+    // a line that would run past its scene is read again a little faster (at most 1.3x)
+    if (d0 > room - 0.2) await citSpeak(text, f, { voice: voiceName, speed: Math.min(1.3, +((d0 + 0.3) / room).toFixed(2)) });
+  } catch (e) { console.warn(`scene ${s.n}: CIT voice failed: ${e.message}`); continue; }
+  const d = dur(f);
   if (d > room + 0.05) console.warn(`scene ${s.n}: narration is ${d.toFixed(1)} s for a ${room.toFixed(1)} s scene (it will run over)`);
   lines.push({ f, at: s.start + 0.15 });
 }
+// CIT audio is AI-generated voice: label the final file too (Luật AI 134/2025, Điều 11; see cit-voice-studio.md §3)
+const aiTag = lines.length ? ['-metadata', 'comment=AI-generated voice (CIT Voice Studio)', '-metadata', 'AI-generated=true'] : [];
 
 // 3. music from tvhead's free generator (optional)
 let music = null; const preset = arg('--music', P.music && P.music !== 'auto' ? P.music : 'lofi');
@@ -75,6 +82,6 @@ if (music && fs.existsSync(music)) { const k = lines.length + 1; inputs.push('-i
 const final = path.join(dir, 'final.mp4');
 if (mixIn.length) {
   filters.push(`${mixIn.join('')}amix=inputs=${mixIn.length}:normalize=0:duration=longest,loudnorm=I=-14:TP=-1.5:LRA=11[a]`);
-  ff([...inputs, '-filter_complex', filters.join(';'), '-map', '0:v', '-map', '[a]', '-t', String(total), '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', final]);
+  ff([...inputs, '-filter_complex', filters.join(';'), '-map', '0:v', '-map', '[a]', '-t', String(total), '-c:v', 'copy', '-c:a', 'aac', '-ar', '48000', '-b:a', '192k', ...aiTag, '-movflags', '+faststart', final]);
 } else ff(['-i', video, '-c', 'copy', '-movflags', '+faststart', final]);
 console.log(`final.mp4: ${total.toFixed(2)} s, ${SIZE.join('x')}, ${lines.length} narration line(s), music: ${music ? preset : 'none'}`);

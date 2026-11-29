@@ -40,7 +40,7 @@ copy(VS, path.join(OUT, 'video-studio'), {
 const NO_SHIP = () => false; // every skill ships (Remotion's included, by the owner's decision)
 for (const n of fs.readdirSync(path.join(BUILD, '.claude', 'skills'))) if (!NO_SHIP(n)) copy(path.join(BUILD, '.claude', 'skills', n), path.join(OUT, '.claude', 'skills', n));
 
-// 3. tvhead studio (Kokoro patch included; models downloaded by setup); only the fire example episodes
+// 3. tvhead studio (CIT Voice Studio patch included: studio/patch_voice.py); only the fire example episodes
 copy(path.join(BUILD, 'studio'), path.join(OUT, 'studio'), {
   filter: (f) => { const rel = path.relative(path.join(BUILD, 'studio'), f).split(path.sep); return rel[0] !== 'episodes' || rel[1]?.startsWith('fire-') || rel[1] === undefined; },
 });

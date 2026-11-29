@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spokenWords, normWord, syllables, estimateClip } from './story.mjs';
 
 // default narrators per language (fish.audio/m/<id>). Override per story ("voice": "<id>" or { "en": "<id>", "ru": "<id>" }) or in .env.
@@ -28,19 +28,21 @@ const sttModels = () => { const v = process.env.TVHEAD_STT; return !v || v === '
 const META_V = 2;
 const r3 = x => Math.round(x * 1000) / 1000;
 
-// [Viral Replicator patch] free local narration with Kokoro (studio/tts) when no key is set. Re-apply after bootstrap.sh.
-const KOKORO_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'tts');
-const KOKORO_PY = path.join(KOKORO_DIR, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
-const hasKokoro = () => existsSync(KOKORO_PY);
-export const kokoroVoice = v => (/^[a-z]{2}_[a-z]+$/.test(v || '') ? v : process.env.TVHEAD_KOKORO_VOICE || 'am_michael');
+// [video-studio-kit patch] narration = CIT Voice Studio (local app, http://127.0.0.1:8001). Re-apply: python studio/patch_voice.py
+const CIT_MODULE = process.env.CIT_VOICE_MODULE || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'video-studio', 'tools', 'cit-voice.mjs');
+let citLib = null;
+const cit = async () => (citLib ??= await import(pathToFileURL(CIT_MODULE).href));
+// a story's voice is used when the CIT app has it; Fish ids and other names fall back to the kit's default CIT voice
+export async function citVoiceFor(voice) {
+  const c = await cit();
+  const ids = (await c.citVoices()).map(v => v.id);
+  return ids.includes(voice) ? voice : c.DEFAULT_VOICE;
+}
 
 export function provider() {
   const forced = process.env.VOICE_PROVIDER;
   if (forced) return forced;
-  if (process.env.OPENROUTER_API_KEY) return 'openrouter';
-  if (process.env.FISH_AUDIO_API_KEY) return 'fish';
-  if (hasKokoro()) return 'kokoro';
-  return null;
+  return existsSync(CIT_MODULE) ? 'cit' : null;
 }
 
 async function withRetry(label, fn) {
@@ -58,10 +60,9 @@ async function withRetry(label, fn) {
 
 async function tts(text, voice, model) {
   const p = provider();
-  if (p === 'kokoro') {
-    const tmp = path.join(KOKORO_DIR, `line-${process.pid}-${Math.random().toString(36).slice(2)}.mp3`);
-    const r = spawnSync(KOKORO_PY, [path.join(KOKORO_DIR, 'speak.py'), tmp, kokoroVoice(voice), process.env.TVHEAD_KOKORO_SPEED || '1.05'], { input: text, windowsHide: true });
-    if (r.status !== 0 || !existsSync(tmp)) throw new Error(`kokoro tts failed: ${String(r.stderr || '').slice(-300)}`);
+  if (p === 'cit') {
+    const tmp = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', `cit-line-${process.pid}-${Math.random().toString(36).slice(2)}.mp3`);
+    await (await cit()).citSpeak(text, tmp, { voice, speed: +(process.env.TVHEAD_CIT_SPEED || 1.0) });
     const buf = readFileSync(tmp);
     try { unlinkSync(tmp); } catch {}
     return buf;
@@ -157,13 +158,16 @@ function alignWords(words, stt, speech) {
 export async function buildVoice({ lines, voice = DEFAULT_VOICE, model = DEFAULT_MODEL, cacheDir, offline = false, jobs = /:free$/.test(model) ? 2 : 4, lang = 'en' }) {
   mkdirSync(cacheDir, { recursive: true });
   const prov = offline ? null : provider();
+  if (prov === 'cit') {   // check the app once, then one line at a time (CIT reads one request at a time)
+    const c = await cit();
+    voice = await citVoiceFor(voice); await c.citCheck(voice); model = 'cit'; jobs = 1;
+  }
   const clips = new Array(lines.length);
   let generated = 0, estimated = 0, k = 0;
   async function one(i) {
     const text = lines[i].text;
     if (!text || !spokenWords(text).length) { clips[i] = null; return; }
-    const kk = prov === 'kokoro';
-    const id = createHash('sha1').update(`${kk ? 'kokoro' : model}\n${kk ? kokoroVoice(voice) : voice}\n${text}`).digest('hex').slice(0, 14);
+    const id = createHash('sha1').update(`${model}\n${voice}\n${text}`).digest('hex').slice(0, 14);
     const mp3 = path.join(cacheDir, `${id}.mp3`), json = path.join(cacheDir, `${id}.json`);
     if (!existsSync(mp3)) {
       if (!prov) { clips[i] = { ...estimateClip(text, lang), silent: true }; estimated++; return; }
@@ -185,7 +189,7 @@ export async function buildVoice({ lines, voice = DEFAULT_VOICE, model = DEFAULT
     clips[i] = { file: mp3, dur: r3(end - lead), lead: r3(lead), fileDur: meta.fileDur, speech: rel, words, aligned: !!meta.stt?.words };
   }
   await Promise.all(Array.from({ length: Math.min(jobs, lines.length) }, async () => { while (k < lines.length) await one(k++); }));
-  if (prov === 'kokoro' && generated) console.log(`voice[${lang}]: ${generated} line(s) voiced locally with Kokoro (${kokoroVoice(voice)})`);
+  if (prov === 'cit' && generated) console.log(`voice[${lang}]: ${generated} line(s) voiced with CIT Voice Studio (${voice}) - AI voice: label it when publishing`);
   if (estimated) console.warn(`voice: ${estimated} line(s) WITHOUT audio — ${offline ? 'offline mode' : 'no API key'}; timings are estimated. Put OPENROUTER_API_KEY into .env to voice them.`);
   return { clips, generated, estimated, provider: prov };
 }

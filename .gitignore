@@ -6,8 +6,6 @@ tmp-remotion/
 video-studio/projects/
 video-studio/server.log*
 video-studio/.empty-mcp.json
-studio/tts/*.onnx
-studio/tts/*.bin
 studio/out/
 studio/episodes/*/build/
 **/out/

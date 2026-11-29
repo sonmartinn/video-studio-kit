@@ -84,9 +84,9 @@
       "skill": "tvhead-video",
       "status": "verified",
       "example": "fire",
-      "what": "Narrated story explainers from a story.json: 15 looks incl. 5 stickman styles. Voice: Kokoro (free, local) patched in.",
+      "what": "Narrated story explainers from a story.json: 15 looks incl. 5 stickman styles. Voice: CIT Voice Studio (local, Vietnamese) patched in.",
       "speed": "about real time (a 60 s video renders in 1-3 min)",
-      "needs": "nothing (Kokoro voice installed in studio/tts)",
+      "needs": "CIT Voice Studio open for the voice (studio/lib/voice.mjs, patched by studio/patch_voice.py)",
       "styles": [
         {
           "id": "prehistoric",

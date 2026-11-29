@@ -138,7 +138,7 @@ $('#projectStyle').onchange = () => {
 function renderProject() {
   $('#empty').hidden = !!P; $('#proj').hidden = !P;
   if (!P) return;
-  $('#title').value = P.title || ''; $('#format').value = P.format || '9:16'; $('#voice').value = P.voice?.on === true ? P.voice.voice : 'none'; $('#music').value = P.music && P.music !== 'auto' ? P.music : 'lofi';
+  $('#title').value = P.title || ''; $('#format').value = P.format || '9:16'; showVoice(); $('#music').value = P.music && P.music !== 'auto' ? P.music : 'lofi';
   $('#ideaLine').textContent = (P.styleName ? 'Style: ' + P.styleName + ' · ' : '') + (P.idea ? 'Prompt: ' + P.idea : '');
   const ps = $('#projectStyle'), cur = P.style || P.scenes.find((s) => s.tool)?.tool || '';
   ps.innerHTML = toolOptions(cur).replace('— pick —', 'Style: pick one'); ps.value = cur;
@@ -189,7 +189,7 @@ async function save() {
 }
 $('#title').oninput = () => { P.title = $('#title').value; touch(); };
 $('#format').onchange = () => { P.format = $('#format').value; touch(); };
-$('#voice').onchange = () => { const v = $('#voice').value; P.voice = v === 'none' ? { engine: 'kokoro', voice: 'none', on: false } : { engine: 'kokoro', voice: v, on: true }; touch(); };
+$('#voice').onchange = () => { const v = $('#voice').value; P.voice = v === 'none' ? { engine: 'cit', voice: P.voice?.voice || VOICES.default, on: false } : { engine: 'cit', voice: v, on: true }; touch(); };
 $('#music').onchange = () => { P.music = $('#music').value; touch(); };
 $('#addScene').onclick = () => { if (!P) return; const last = P.scenes[P.scenes.length - 1]; const s0 = last ? +last.end : 0; P.scenes.push({ n: P.scenes.length + 1, start: s0, end: +(s0 + 3).toFixed(1), tool: last ? last.tool : '', visual: '', narration: '', onscreen: '', sound: '', notes: '' }); renderScenes(); touch(); };
 $('#build').onclick = async () => {
@@ -214,7 +214,25 @@ setInterval(async () => {
   if (becameDone) announceFinal();
 }, 2500);
 
+// voice-over = CIT Voice Studio (local app); the list comes live from it
+let VOICES = { default: 'Giọng Phong - Elevenlabs', voices: [] };
+async function loadVoices() {
+  try { VOICES = await api('/api/voices'); } catch { VOICES = { ok: false, default: VOICES.default, voices: [], error: 'studio server unreachable' }; }
+  const sel = $('#voice'), keep = sel.value;
+  sel.innerHTML = '<option value="none">No voice-over</option>';
+  const list = VOICES.voices.length ? [...VOICES.voices].sort((a, b) => (b.id === VOICES.default) - (a.id === VOICES.default) || b.cloned - a.cloned) : [{ id: VOICES.default, name: VOICES.default }];
+  for (const v of list) { const o = document.createElement('option'); o.value = v.id; o.textContent = 'Voice: ' + v.name + (VOICES.ok === false ? ' (CIT app closed)' : ''); o.title = v.description || ''; sel.appendChild(o); }
+  sel.title = VOICES.ok === false ? `Voice-over (CIT Voice Studio): ${VOICES.error}` : `Voice-over (CIT Voice Studio · ${VOICES.engine})`;
+  if (keep) sel.value = keep;
+}
+function showVoice() {
+  const sel = $('#voice'), on = P?.voice?.on !== false, v = P?.voice?.engine === 'cit' && P.voice.voice && P.voice.voice !== 'none' ? P.voice.voice : VOICES.default;
+  if (on && ![...sel.options].some((o) => o.value === v)) { const o = document.createElement('option'); o.value = v; o.textContent = 'Voice: ' + v; sel.appendChild(o); }
+  sel.value = on ? v : 'none';
+}
+
 (async () => {
+  await loadVoices();
   CAT = await api('/api/catalog');
   await loadProjects();
   if (slug) { P = await api('/api/project/' + slug); if (P.error) P = null; }

@@ -4,7 +4,7 @@
 //   2. clones the third-party repos it needs at the pinned commits in repos.json (--all: every repo, incl. optional ones)
 //   3. installs the Remotion skills from their own repo, applies our additions (overlays/)
 //   4. npm installs the studio, the demos and lemo-opuscar, and the headless browser the renderers use
-//   5. creates the local Kokoro voice (Python venv + model files, ~340 MB) unless --skip-voice
+//   5. checks the voice: CIT Voice Studio, a local Vietnamese TTS app (cit-voice-studio.md), unless --skip-voice
 // Safe to run again: finished steps are skipped.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -76,21 +76,14 @@ if (fs.existsSync(path.join(lemo, 'node_modules', 'playwright-core'))) { const r
 run('npx', ['--yes', 'playwright', 'install', 'chromium'], { cwd: ROOT }).status === 0 ? ok('Playwright Chromium (animate, Remotion helpers)') : warn('Playwright Chromium install failed (only the animate style needs it)');
 
 // ---------- 5. voice ----------
-say('5/5 Local voice (Kokoro, free, English)');
-const tts = path.join(ROOT, 'studio', 'tts'), venvPy = path.join(tts, '.venv', WIN ? 'Scripts/python.exe' : 'bin/python');
-if (SKIP_VOICE) warn('skipped (--skip-voice): voice-over will be unavailable');
+// The kit's only voice is CIT Voice Studio (a separate local app, http://127.0.0.1:8001; API: cit-voice-studio.md).
+// Nothing to download here: setup only checks the app answers and has the default voice (CIT_VOICE, else "Giọng Phong - Elevenlabs").
+say('5/5 Voice (CIT Voice Studio, local app)');
+if (SKIP_VOICE) warn('skipped (--skip-voice)');
 else {
-  if (!fs.existsSync(venvPy)) run(PY, ['-m', 'venv', path.join(tts, '.venv')]);
-  run(venvPy, ['-m', 'pip', 'install', '-q', 'kokoro-onnx', 'soundfile', 'espeakng-loader']).status === 0 ? ok('kokoro-onnx installed') : bad('pip install failed');
-  const base = 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/';
-  for (const f of ['kokoro-v1.0.onnx', 'voices-v1.0.bin']) {
-    const dst = path.join(tts, f); if (fs.existsSync(dst) && fs.statSync(dst).size > 1e6) { ok(`${f} (already there)`); continue; }
-    console.log(`  downloading ${f}…`);
-    const res = await fetch(base + f); if (!res.ok) { bad(`${f}: HTTP ${res.status}`); continue; }
-    fs.writeFileSync(dst, Buffer.from(await res.arrayBuffer())); ok(f);
-  }
-  const test = spawnSync(venvPy, [path.join(tts, 'speak.py'), path.join(tts, 'test.mp3'), 'am_michael', '1.0'], { input: 'Video Studio is ready.', encoding: 'utf8' });
-  test.status === 0 ? (ok('voice test passed'), fs.rmSync(path.join(tts, 'test.mp3'), { force: true })) : bad('voice test failed: ' + (test.stderr || '').slice(-300));
+  const c = spawnSync('node', [path.join(ROOT, 'video-studio', 'tools', 'cit-voice.mjs'), 'check'], { encoding: 'utf8' });
+  c.status === 0 ? ok(c.stdout.trim()) : warn(`${(c.stderr || '').trim()}
+    Videos still build; the voice-over needs the app open (or pick "No voice-over" in the studio).`);
 }
 
 say('Done.');

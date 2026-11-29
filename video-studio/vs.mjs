@@ -12,7 +12,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { writeScript, buildProject, stopBuild } from './agent.mjs';
+import { writeScript, buildProject, stopBuild, overBudget, fitTiming, WORDS_PER_SEC } from './agent.mjs';
+import { citHealth, citVoices, DEFAULT_VOICE } from './tools/cit-voice.mjs';
 const MANUAL = process.env.VS_MANUAL === '1'; // 1 = an interactive Claude session builds (vs.mjs wait)
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -33,7 +34,7 @@ function publishFinal(p) {
   if (!fs.existsSync(dst) || fs.statSync(dst).mtimeMs < fs.statSync(src).mtimeMs) fs.copyFileSync(src, dst);
   return dst;
 }
-const blank = (slug) => ({ slug, title: slug, idea: '', format: '9:16', voice: { engine: 'kokoro', voice: 'none', on: false }, music: 'auto', status: 'draft', scenes: [], notes: [], log: [], final: null, createdAt: now() });
+const blank = (slug) => ({ slug, title: slug, idea: '', format: '9:16', voice: { engine: 'cit', voice: DEFAULT_VOICE, on: true }, music: 'auto', status: 'draft', scenes: [], notes: [], log: [], final: null, createdAt: now() });
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.mp4': 'video/mp4', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };
 
@@ -65,6 +66,12 @@ async function handle(req, res) {
     for (const t of c.tools) t.styles = t.styles.map((s) => ({ ...s, example: s.example && fs.existsSync(path.join(ROOT, s.example)) ? s.example : null })).filter((s) => s.example || t.id === 'lemo');
     c.tools = c.tools.filter((t) => t.styles.length);
     return json(res, 200, c);
+  }
+  if (p === '/api/voices') { // the voice-over picker: CIT Voice Studio's voices, live from the app
+    const h = await citHealth();
+    if (h?.status !== 'ok') return json(res, 200, { ok: false, default: DEFAULT_VOICE, voices: [], error: h ? `CIT Voice Studio: ${h.message || h.status}` : 'CIT Voice Studio is not running: open the app' });
+    try { return json(res, 200, { ok: true, engine: h.engine, default: DEFAULT_VOICE, voices: (await citVoices()).map((v) => ({ id: v.id, name: v.name, cloned: !!v.isCloned, description: v.description })) }); }
+    catch (e) { return json(res, 200, { ok: false, default: DEFAULT_VOICE, voices: [], error: e.message }); }
   }
   if (p === '/api/projects') {
     const list = fs.readdirSync(PROJECTS).filter((d) => fs.existsSync(pfile(d))).map((d) => { const x = load(d); return { slug: x.slug, title: x.title, status: x.status, updatedAt: x.updatedAt }; });
@@ -119,7 +126,15 @@ if (cmd === 'serve') {
 } else if (cmd === 'new') {
   const slug = process.argv[3]; if (!slugOk(slug)) { console.error('slug: lowercase letters, digits, hyphens'); process.exit(2); }
   const data = JSON.parse(fs.readFileSync(process.argv[4], 'utf8'));
-  const p = { ...blank(slug), ...data, slug, status: 'ready', log: [{ at: now(), text: 'Script and scenes written by Claude' }] };
+  // Narration check: more words than the voice can read in a scene (2.4 words/s) → refuse, unless --fit lengthens those scenes.
+  const over = overBudget(data.scenes || []);
+  if (over.length && !process.argv.includes('--fit')) {
+    console.error(`narration too long for ${over.length} scene(s) (max ${WORDS_PER_SEC} words per second):\n${over.map((x) => `  scene ${x.n}: ${x.words} words in ${x.seconds} s, max ${x.max} (needs ${x.need} s)`).join('\n')}\nShorten those lines and run again, or add --fit to lengthen those scenes (for lines that must stay word for word).`);
+    process.exit(3);
+  }
+  let fitNote = '';
+  if (over.length) { const f = fitTiming(data.scenes); data.scenes = f.scenes; fitNote = ` (${f.stretched.length} scene(s) lengthened to fit their narration)`; console.log(`--fit: ${f.stretched.map((x) => `scene ${x.n} ${x.from}→${x.to} s`).join(', ')}`); }
+  const p = { ...blank(slug), ...data, slug, status: 'ready', log: [{ at: now(), text: 'Script and scenes written by Claude' + fitNote }] };
   save(p); console.log(`project ${slug}: ${p.scenes.length} scenes → http://localhost:4790/?p=${slug}`);
 } else if (cmd === 'wait') {
   const slug = process.argv[3], timeout = +arg('--timeout', 3600) * 1000, t0 = Date.now();
