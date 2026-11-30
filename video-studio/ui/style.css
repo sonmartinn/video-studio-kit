@@ -98,6 +98,8 @@ table.scenes { width: 100%; border-collapse: collapse; min-width: 1100px; }
 .ghost { background: transparent; border: 1px solid var(--line); border-radius: 9px; padding: 5px 12px; cursor: pointer; }
 .ghost:hover:not(:disabled) { background: #efe9dd; }
 .ghost:disabled { opacity: .45; cursor: default; }
+.ghost.danger { color: var(--bad); }
+.ghost.danger:hover:not(:disabled) { background: #f7e1dc; border-color: var(--bad); }
 .log { max-height: 320px; }
 .log h3 { margin: 0 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 .log { overflow-y: auto; }

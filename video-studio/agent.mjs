@@ -40,7 +40,9 @@ export function fitTiming(scenes) {
 }
 
 const running = new Map(); // slug -> child process
+const writing = new Set(); // slugs whose script Claude is writing right now
 export const isRunning = (slug) => running.has(slug);
+export const isBusy = (slug) => running.has(slug) || writing.has(slug); // a job still writes into this project
 
 function emptyMcp() {
   const f = path.join(ROOT, '.empty-mcp.json');
@@ -133,6 +135,7 @@ Write the video:
 - onscreen: text burned into the picture ("" if none); short, and it does not repeat the narration word for word. sound: the sound moment.
 - tool: always "${style}".`;
   const args = ['-p', '--model', SCRIPT_MODEL, '--output-format', 'json', '--tools', '', '--system-prompt', system, '--json-schema', JSON.stringify(SCENE_SCHEMA), ...leanFlags()];
+  writing.add(slug);
   (async () => {
     try {
       const r = await claude(args, input, { cwd: ROOT });
@@ -159,7 +162,7 @@ Write the video:
         : [shortened && `${shortened} line(s) shortened`, fit.stretched.length && `${fit.stretched.length} scene(s) lengthened to fit their narration (${fit.stretched.map((x) => `scene ${x.n}: ${x.from}→${x.to} s`).join(', ')})`].filter(Boolean).join(', ');
       update(slug, (p) => { p.title = d.title; p.format = d.format || format; p.music = d.music || 'lofi'; p.scenes = d.scenes.map((s) => ({ ...s, tool: style, notes: '' })); p.status = 'script-ready'; p.log.push({ at: now(), text: `Script ready: ${d.scenes.length} scenes, ${total} s, narration ${d.source === 'script' ? 'improved from your script' : 'written from your brief'}; ${checkNote}. Edit anything, then validate to generate the video.` }); });
     } catch (e) { update(slug, (p) => { p.status = 'error'; p.log.push({ at: now(), text: 'Script failed: ' + e.message }); }); }
-  })();
+  })().catch(() => {}).finally(() => writing.delete(slug));
   return slug;
 }
 

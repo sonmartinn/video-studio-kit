@@ -77,13 +77,26 @@ $('#promptForm').onsubmit = async (e) => {
 $('#prompt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('#promptForm').requestSubmit(); });
 
 // ---------- project ----------
-$('#newVideo').onclick = async () => {
-  if (dirty) await save();
+async function startNew() { // back to the empty "write a prompt" screen
   P = null; slug = null; dirty = false; lastStatus = null;
   history.replaceState(null, '', location.pathname);
   $('#prompt').value = ''; $('#finalModal').hidden = true; document.title = 'Video Studio';
   await loadProjects(); renderProject();
   $('#main').scrollTo({ top: 0, behavior: 'smooth' }); $('#prompt').focus();
+}
+$('#newVideo').onclick = async () => { if (dirty) await save(); await startNew(); };
+$('#deleteProject').onclick = async () => {
+  if (!P) return;
+  const name = P.title || P.slug;
+  const keep = P.savedPath ? `\n\nThe finished video copied to ${P.savedPath} is kept.` : '';
+  if (!confirm(`Delete "${name}"?\n\nIts script, scenes, clips and final video in the studio are removed for good.${keep}`)) return;
+  clearTimeout(saveTimer); dirty = false; // a pending autosave would bring the project back
+  const v = $('#finalVideo'); v.pause(); v.removeAttribute('src'); v.load(); // let Windows release final.mp4
+  const btn = $('#deleteProject'); btn.disabled = true;
+  const r = await api('/api/project/' + P.slug, { method: 'DELETE' }).catch(() => ({ error: 'studio server unreachable' }));
+  btn.disabled = false;
+  if (r.error) return alert(r.error);
+  await startNew();
 };
 async function loadProjects() {
   const list = await api('/api/projects'), pick = $('#projectPick');
@@ -154,6 +167,7 @@ function renderLive() {
   $('#build').disabled = busy || !P.scenes.length;
   $('#build').textContent = busy ? 'Generating…' : P.status === 'done' ? 'Generate again' : 'Validate script & generate video';
   $('#stop').hidden = P.status !== 'building';
+  const dl = $('#deleteProject'); dl.disabled = busy || writing; dl.title = busy ? 'Stop the generation first, then delete' : writing ? 'Wait until the script is written, then delete' : 'Delete this video project';
   $('#addScene').disabled = busy;
   $('#log').innerHTML = (P.log || []).slice(-80).map((l) => `<li><time>${new Date(l.at).toLocaleTimeString()}</time>${esc(l.text)}</li>`).join('');
   $('#log').parentElement.scrollTop = 1e6;
@@ -204,7 +218,7 @@ $('#stop').onclick = async () => { P = await api(`/api/project/${P.slug}/stop`, 
 let lastStatus = null;
 setInterval(async () => {
   if (!P || dirty) return;
-  const fresh = await api('/api/project/' + P.slug); if (fresh.error) return;
+  const fresh = await api('/api/project/' + P.slug); if (fresh.error || !P || fresh.slug !== P.slug) return; // deleted or switched meanwhile
   const changedScenes = JSON.stringify(fresh.scenes) !== JSON.stringify(P.scenes) || fresh.status !== lastStatus;
   const becameDone = fresh.final && fresh.final !== P.final;
   P = fresh;

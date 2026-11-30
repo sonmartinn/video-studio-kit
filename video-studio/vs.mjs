@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { writeScript, buildProject, stopBuild, overBudget, fitTiming, WORDS_PER_SEC } from './agent.mjs';
+import { writeScript, buildProject, stopBuild, isBusy, overBudget, fitTiming, WORDS_PER_SEC } from './agent.mjs';
 import { citHealth, citVoices, DEFAULT_VOICE } from './tools/cit-voice.mjs';
 const MANUAL = process.env.VS_MANUAL === '1'; // 1 = an interactive Claude session builds (vs.mjs wait)
 
@@ -88,6 +88,13 @@ async function handle(req, res) {
     if (!fs.existsSync(pfile(slug))) { if (req.method === 'PUT') save(blank(slug)); else return json(res, 404, { error: 'no such project' }); }
     const cur = load(slug);
     if (!action && req.method === 'GET') { if (cur.final && !cur.savedPath) { cur.savedPath = publishFinal(cur); save(cur); } return json(res, 200, cur); }
+    if (!action && req.method === 'DELETE') { // removes projects/<slug> (script, clips, final.mp4); the copy in outputs/ is kept
+      if (isBusy(slug)) return json(res, 409, { error: cur.status === 'writing-script' ? 'Claude is still writing this script: wait for it to finish, then delete.' : 'This video is being generated: stop it first, then delete.' });
+      const dir = path.join(PROJECTS, slug), kept = cur.savedPath && fs.existsSync(cur.savedPath) ? cur.savedPath : null;
+      try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+      catch (e) { return json(res, 500, { error: `Could not delete ${dir}: ${e.code === 'EBUSY' || e.code === 'EPERM' ? 'a file in it is open in another program' : e.message}` }); }
+      return json(res, 200, { ok: true, slug, kept });
+    }
     if (action === '/reveal' && req.method === 'POST') {
       const f = publishFinal(cur); if (!f) return json(res, 404, { error: 'no final video yet' });
       cur.savedPath = f; save(cur);
